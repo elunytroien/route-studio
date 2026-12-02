@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Route Studio · 轨迹查看与编辑</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div id="sidebar-top">
+    <header class="head">
+      <h1>Route Studio</h1>
+      <p class="sub" id="project-sub">GPX / FIT 轨迹查看与编辑</p>
+      <div class="load-row">
+        <button type="button" class="btn primary" id="btn-load">载入 GPX / FIT</button>
+        <button type="button" class="btn" id="btn-clear">清空</button>
+        <input type="file" id="file-input" accept=".gpx,.fit,application/gpx+xml" multiple hidden>
+      </div>
+      <p class="hint hint-tight" id="load-hint">启动时不加载任何数据，需要手动载入或拖入</p>
+    </header>
+
+    <section class="stats">
+      <div class="stat"><span class="stat-label">里程</span><span class="stat-value"><b id="stat-km">–</b><i>km</i></span></div>
+      <div class="stat"><span class="stat-label">爬升</span><span class="stat-value"><b id="stat-up">–</b><i>m</i></span></div>
+      <div class="stat"><span class="stat-label">条数</span><span class="stat-value"><b id="stat-days">–</b><i>条</i></span></div>
+    </section>
+
+    <section class="card">
+      <h2>视图</h2>
+      <div class="grid">
+        <label for="basemap">底图</label>
+        <select id="basemap">
+          <option value="amap">高德地图（GCJ-02）</option>
+          <option value="amap_sat">高德卫星（GCJ-02）</option>
+          <option value="osm">OpenStreetMap</option>
+          <option value="esri">Esri 卫星影像</option>
+          <option value="none">无底图</option>
+        </select>
+        <label for="line-width">线宽 <span id="line-width-value">4</span></label>
+        <input type="range" id="line-width" min="1" max="14" step="0.5" value="4">
+      </div>
+      <p class="hint hint-tight" id="crs-hint"></p>
+    </section>
+
+    <section class="card">
+      <h2>编辑 <span class="badge" id="edit-state">浏览</span></h2>
+      <div class="load-row">
+        <button type="button" class="btn" id="btn-edit">进入编辑模式</button>
+        <button type="button" class="btn" id="btn-undo" disabled>撤销</button>
+        <button type="button" class="btn" id="btn-redo" disabled>重做</button>
+      </div>
+
+      <div id="edit-tools" hidden>
+        <p class="hint">拖动轨迹上的圆点改变走线，附近的点会跟着平滑位移。</p>
+        <div class="range-block">
+          <div class="range-head"><span>起点</span><b id="range-a-label">0.0 km</b></div>
+          <input type="range" id="range-a" min="0" max="1000" value="0">
+          <div class="range-head"><span>终点</span><b id="range-b-label">0.0 km</b></div>
+          <input type="range" id="range-b" min="0" max="1000" value="1000">
+        </div>
+        <div class="btn-grid">
+          <button type="button" class="btn" data-op="slice">裁剪到选区</button>
+          <button type="button" class="btn" data-op="delete">删除选区</button>
+          <button type="button" class="btn" data-op="reverse">反转方向</button>
+          <button type="button" class="btn" data-op="split">在起点处拆分</button>
+          <button type="button" class="btn" data-op="merge">与下一条合并</button>
+          <button type="button" class="btn" data-op="reset">还原这条</button>
+        </div>
+        <div class="nudge">
+          <span class="nudge-label">整体平移</span>
+          <select id="nudge-step">
+            <option value="5">5 m</option>
+            <option value="20" selected>20 m</option>
+            <option value="100">100 m</option>
+          </select>
+          <div class="nudge-pad">
+            <button type="button" class="btn" data-nudge="up" title="向北">↑</button>
+            <button type="button" class="btn" data-nudge="left" title="向西">←</button>
+            <button type="button" class="btn" data-nudge="right" title="向东">→</button>
+            <button type="button" class="btn" data-nudge="down" title="向南">↓</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card card-export">
+      <h2>导出</h2>
+      <div class="export-line">
+        <select id="export-format" aria-label="导出格式">
+          <option value="gpx">GPX</option>
+          <option value="fit">FIT</option>
+          <option value="geojson">GeoJSON</option>
+        </select>
+        <select id="export-scope" aria-label="导出范围">
+          <option value="active">当前这条</option>
+          <option value="visible">可见的全部</option>
+          <option value="all" selected>全部</option>
+        </select>
+        <button type="button" class="btn primary" id="btn-export">导出</button>
+      </div>
+    </section>
+
+    </div>
+
+    <section class="routes">
+      <div class="routes-head">
+        <h2>路线</h2>
+        <span class="meta" id="route-summary"></span>
+        <div class="rules-actions">
+          <button type="button" class="mini-btn" id="select-all" title="显示全部路线">全选</button>
+          <button type="button" class="mini-btn" id="select-none" title="隐藏全部路线">全不选</button>
+          <button type="button" class="mini-btn" id="zoom-selected" title="缩放到可见路线">缩放</button>
+        </div>
+      </div>
+      <div id="day-list" class="day-list"></div>
+    </section>
+
+    <footer class="foot">
+      <p id="attribution">瓦片 © 各底图提供方 · 高程 © Open-Elevation / SRTM</p>
+    </footer>
+  </aside>
+
+  <main id="map-shell">
+    <div id="map"></div>
+    <div id="map-msg">把 GPX / FIT 文件拖到这里<span>或点左上角「载入 GPX / FIT」</span></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <button type="button" id="fullscreen" title="全屏显示地图">⛶</button>
+  </main>
+
+  <section id="detail-bar" aria-label="轨迹详情">
+    <header class="detail-head">
+      <div class="detail-ident">
+        <span class="kicker" id="detail-kicker">未选择</span>
+        <h2 id="detail-title">选一条轨迹</h2>
+        <span class="detail-sub" id="detail-sub"></span>
+      </div>
+      <nav class="tabs" id="detail-tabs" role="tablist"></nav>
+      <div class="detail-actions">
+        <button type="button" class="btn" id="btn-elev" title="向公开 DEM 服务请求高程">请求海拔</button>
+        <button type="button" class="btn" id="btn-prev">上一条</button>
+        <button type="button" class="btn" id="btn-next">下一条</button>
+        <button type="button" class="btn collapse-btn" id="btn-collapse" title="折叠 / 展开详情栏" aria-expanded="true">▾</button>
+      </div>
+    </header>
+    <div class="detail-body" id="detail-body">
+      <div class="detail-stats" id="detail-stats"></div>
+      <div class="chart-wrap" id="chart-wrap">
+        <svg id="chart" preserveAspectRatio="none"></svg>
+        <div class="chart-tip" id="chart-tip" hidden></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="elev-modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="elev-title">
+    <h3 id="elev-title">请求海拔数据</h3>
+    <p class="hint">按距离重新采样后向 DEM 服务批量查询，再把结果插值回轨迹的每个点。首选源失败会自动换下一个源。</p>
+
+    <label class="field">
+      <span>数据源</span>
+      <select id="elev-provider">
+        <option value="open_meteo">Open-Meteo（推荐，限速 600/分）</option>
+        <option value="open_elevation">Open-Elevation（匿名额度按月）</option>
+        <option value="opentopodata">OpenTopoData（需自建代理）</option>
+        <option value="custom">自定义端点</option>
+      </select>
+    </label>
+    <input type="text" id="elev-endpoint" class="text-input" placeholder="https://your-proxy/elevation?locations=" hidden>
+    <p class="hint" id="elev-note"></p>
+
+    <label class="field">
+      <span>采样间隔</span>
+      <b id="elev-spacing-value">120 m</b>
+    </label>
+    <input type="range" id="elev-spacing" min="30" max="600" step="10" value="120">
+
+    <label class="field">
+      <span>作用范围</span>
+      <select id="elev-scope">
+        <option value="active">当前这条</option>
+        <option value="visible">全部可见</option>
+        <option value="all">全部</option>
+      </select>
+    </label>
+
+    <p class="hint" id="elev-estimate"></p>
+    <div class="progress" id="elev-progress-wrap" hidden><div class="progress-bar" id="elev-progress"></div></div>
+    <p class="hint" id="elev-status"></p>
+
+    <div class="modal-actions">
+      <button type="button" class="btn" id="elev-cancel">取消</button>
+      <button type="button" class="btn primary" id="elev-start">开始请求</button>
+    </div>
+  </div>
+</div>
+
+<div id="overwrite-modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="ow-title">
+    <h3 id="ow-title">这些轨迹已有高程</h3>
+    <p class="hint">继续会用新请求的结果整条替换原有高程，旧值不再保留。可以选「另存为副本」把原件留下。</p>
+    <ul class="warn-list" id="ow-list"></ul>
+    <label class="check-line">
+      <input type="checkbox" id="ow-copy">
+      <span>另存为副本：先复制一份保留原有高程，再覆盖当前这条</span>
+    </label>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="ow-cancel">返回修改</button>
+      <button type="button" class="btn primary" id="ow-confirm">继续覆盖</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
