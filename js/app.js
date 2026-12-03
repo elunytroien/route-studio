@@ -44,6 +44,30 @@ const BASEMAPS = {
     maxZoom: 19,
     attr: '© Esri, Maxar, Earthstar Geographics',
   },
+  // Esri 世界地形图。实测西宁/北京/上海/成都/拉萨/青海湖/银川/兰州八个点，z13 都有数据，
+  // z14 起全部返回「Map data not yet available」占位图。所以 native 只到 13：
+  // 再放大由 Leaflet 复用 z13 瓦片放大（略糊），而不是给用户看一排灰底水印。
+  esri_topo: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    subdomains: '',
+    crs: 'wgs84',
+    maxZoom: 19,
+    maxNativeZoom: 13,
+    attr: '© Esri, HERE, Garmin, USGS, Intermap, NRCan, METI/NASA',
+    note: '地形图原生只到 z13，再放大是放大的瓦片；看街巷细节请换高德或 Esri 卫星',
+  },
+  // Carto Positron 的替代：浅灰极简底图，彩色轨迹线在上面最清楚。
+  // Carto 自 2025 起所有域名（basemaps.cartocdn.com 与新老 fastly 子域）一律返回
+  // 「API KEY REQUIRED」占位图，无 key 不可用，故改用 Esri 自家的灰底（带中文标注，z16 止）。
+  esri_gray: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+    subdomains: '',
+    crs: 'wgs84',
+    maxZoom: 19,
+    maxNativeZoom: 16,
+    attr: '© Esri, HERE, Garmin, © OpenStreetMap contributors',
+    note: '浅灰极简底图（Positron 风格），原生到 z16',
+  },
   none: { url: '', subdomains: '', crs: 'wgs84', maxZoom: 18, attr: '' },
 };
 
@@ -113,6 +137,9 @@ function setBasemap(key) {
     tileLayer = L.tileLayer(conf.url, {
       subdomains: conf.subdomains ? conf.subdomains.split('') : 'abc',
       maxZoom: conf.maxZoom,
+      // 瓦片源的原生上限低于地图上限时，Leaflet 会复用最深的瓦片放大显示，
+      // 否则超出部分会各请求一张不存在的瓦片（Esri 返回的是灰底水印）
+      maxNativeZoom: conf.maxNativeZoom || conf.maxZoom,
       attribution: conf.attr,
     });
     tileLayer.addTo(map);
@@ -121,8 +148,8 @@ function setBasemap(key) {
     ? 'GCJ-02：轨迹已自动偏移对齐，编辑位移换算回 WGS-84 保存'
     : 'WGS-84：轨迹按文件原始坐标绘制';
   const hintEl = $('#crs-hint');
-  hintEl.textContent = hint;
-  hintEl.title = hint;
+  hintEl.textContent = conf.note ? `${hint} · ${conf.note}` : hint;
+  hintEl.title = hintEl.textContent;
   if (conf.crs !== state.crs) {
     state.crs = conf.crs;
     renderLayers(true);
