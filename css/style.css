@@ -49,15 +49,11 @@ body { font-size: 13px; line-height: 1.55; }
   min-height: 0;
 }
 
-/* 上半部分（标题/统计/设置）正常按内容占高；只有窗口很矮时才允许它自己被压缩并滚动，
-   而且 .routes 有 min-height 兜底 —— 列表是主要导航，不能被压成一条缝。
-   （早先这里是 flex:0 1 auto + overflow:auto 但没有下限，文件一多就被压成 0 高度） */
+/* 上半部分（标题/统计/设置/编辑/导出）高度固定为内容高度，永不压缩、永不滚动。
+   编辑区压缩后它整体够矮，剩余的纵向空间全部让给下面的路线列表。 */
 #sidebar-top {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 
 #map-shell {
@@ -349,9 +345,7 @@ input[type="range"]::-webkit-slider-thumb {
 .routes {
   padding: 9px 18px 6px;
   flex: 1 1 auto;
-  /* 下限：控制区再长也不能把列表压成一条缝。窗口够高时这条不生效，
-     只有窗口偏矮才由 #sidebar-top 自己滚动来腾地方。 */
-  min-height: 110px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
