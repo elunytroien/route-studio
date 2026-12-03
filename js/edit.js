@@ -211,5 +211,19 @@ export function duplicateDay(day, name) {
   next.visible = day.visible;
   next.edited = day.edited;
   next.eleSource = day.eleSource || '';
+  // 副本是照抄，文件自带的汇总统计也得照抄，否则同一份数据会出现两套数字
+  if (day.summary) {
+    next.summary = { ...day.summary };
+    next.dist = Float64Array.from(day.dist);
+    next.total = day.total;
+    next.moving = day.moving;
+    next.duration = day.duration;
+    next.distSource = day.distSource;
+  }
+  if (day.ascentSource === 'file') {
+    next.ascent = day.ascent;
+    next.descent = day.descent;
+    next.ascentSource = 'file';
+  }
   return next;
 }

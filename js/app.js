@@ -653,24 +653,38 @@ function renderDetail() {
   $('#detail-kicker').textContent = day.date || '无日期';
   $('#detail-title').textContent = day.name;
   const src = day.eleSource ? `高程：${day.eleSource}` : day.hasEle ? '高程：文件自带' : '高程：缺失';
-  $('#detail-sub').textContent = `${day.lon.length.toLocaleString('en-US')} 点 · ${src}${day.edited ? ' · 已编辑' : ''}`;
+  // 估算出来的指标带 * 号，括号里说明为什么统计口径变了
+  const estimated = day.distSource !== 'file' || day.ascentSource === 'estimate';
+  const editedNote = day.edited ? ' · 已编辑（统计按几何重算）' : '';
+  $('#detail-sub').textContent = `${day.lon.length.toLocaleString('en-US')} 点 · ${src}${editedNote}${estimated ? ' · * 为估算值' : ''}`;
 
   // 3 列栅格：第一行核心指标，第二行总口径与来源，第三行地形。
   // 移动均速与总均速上下错开，正好对照两种口径的差。
-  const stats = [
-    ['里程', `${G.formatKm(day.total)} km`],
-    ['骑行时长', G.formatDuration(day.moving)],
-    ['移动均速', movingSpeed(day)],
-    ['总时长', G.formatDuration(day.duration)],
-    ['总均速', overallSpeed(day)],
-    ['来源', day.source || '—'],
-    ['爬升', day.hasEle ? `${Math.round(day.ascent)} m` : '—'],
-    ['下降', day.hasEle ? `${Math.round(day.descent)} m` : '—'],
-  ];
+  // 第三项是悬停说明：文件自带的值不标注，靠几何反推的标 * 并解释成因。
+  const stats = [];
+  const add = (label, value, hint) => {
+    if (!hint) { stats.push([label, value]); return; }
+    stats.push([`${label}*`, value, hint]);
+  };
+  add('里程', `${G.formatKm(day.total)} km`, day.distSource === 'file' ? ''
+    : '按相邻点弦长累加：采样越稀越短，4 秒记录一般偏短 1~3%');
+  add('骑行时长', G.formatDuration(day.moving), day.summary && day.summary.timer ? ''
+    : '按「区间速度 > 1.1 km/h」累加，与码表自动暂停可能差几秒');
+  add('移动均速', movingSpeed(day));
+  add('总时长', G.formatDuration(day.duration));
+  add('总均速', overallSpeed(day));
+  add('来源', day.source || '—');
+  add('爬升', Number.isFinite(day.ascent) ? `${Math.round(day.ascent)} m` : '—',
+    Number.isFinite(day.ascent) && day.ascentSource !== 'file'
+      ? '按 80 m 水平平滑 + 20 m 滞回估算，与气压计/平台口径可能不同' : '');
+  add('下降', Number.isFinite(day.descent) ? `${Math.round(day.descent)} m` : '—',
+    Number.isFinite(day.descent) && day.ascentSource !== 'file'
+      ? '按 80 m 水平平滑 + 20 m 滞回估算，与气压计/平台口径可能不同' : '');
   const box = $('#detail-stats');
   box.innerHTML = '';
-  for (const [k, v] of stats) {
+  for (const [k, v, hint] of stats) {
     const div = document.createElement('div');
+    if (hint) div.title = hint;
     const s = document.createElement('span');
     s.textContent = k;
     const b = document.createElement('b');
@@ -1309,7 +1323,28 @@ function dayFromFIT(buffer, name) {
   day.edited = false;
   if (day.hasEle) day.eleSource = 'FIT 记录';
   day.fitSession = session;
+  G.applyFileAuthorities(day, fitAuthorities(rec, keep, session));
   return day;
+}
+
+/** 把 FIT 的逐点距离与 session 汇总整理成 applyFileAuthorities 要的形状。 */
+function fitAuthorities(rec, keep, session) {
+  const same = (arr) => arr && arr.length >= keep.length;
+  const picked = (arr) => {
+    if (!same(arr)) return null;
+    const out = new Float64Array(keep.length);
+    for (let i = 0; i < keep.length; i += 1) out[i] = arr[keep[i]];
+    return out;
+  };
+  return {
+    dist: picked(rec.dist),
+    distance: session.total_distance,
+    timer: session.total_timer_time,
+    elapsed: session.total_elapsed_time,
+    ascent: session.total_ascent,
+    descent: session.total_descent,
+    maxSpeed: session.max_speed,
+  };
 }
 
 /** 把一个 File 解析成 day（不注册）。gz 已在 F.getNodeFile 里解过。 */

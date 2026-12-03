@@ -616,8 +616,16 @@ export function encodeFIT(day, opts = {}) {
 
   const ascent = day.hasEle && Number.isFinite(day.ascent) ? Math.max(0, Math.round(day.ascent)) : null;
   const descent = day.hasEle && Number.isFinite(day.descent) ? Math.max(0, Math.round(day.descent)) : null;
-  const avgSpeed = totalTime > 0 ? totalDist / totalTime : 0;
-  let maxSpeed = 0;
+
+  // 文件自带的汇总优先。读进来的 FIT 由 applyFileAuthorities 把它记在 day.summary
+  // 上；导出时若仍用首末跨度当运动时间，一趟 6 小时 14 分的骑行会被写成 10 小时
+  // 31 分，均速随之掉三分之一。GPX 没有汇总，才回落到跨度。
+  const summary = day.summary || {};
+  const timerTime = Number.isFinite(summary.timer) && summary.timer > 0 ? summary.timer : totalTime;
+  const elapsedTime = Number.isFinite(summary.elapsed) && summary.elapsed > 0
+    ? summary.elapsed : totalTime;
+  const avgSpeed = timerTime > 0 ? totalDist / timerTime : 0;
+  let maxSpeed = Number.isFinite(summary.maxSpeed) && summary.maxSpeed > 0 ? summary.maxSpeed : 0;
   for (let i = 1; i < n; i += 1) {
     const dt = (times[i] - times[i - 1]) / 1000;
     if (dt <= 0) continue;
@@ -638,8 +646,8 @@ export function encodeFIT(day, opts = {}) {
   w.i32(degToSemi(day.lon[0]));
   w.i32(degToSemi(day.lat[n - 1]));
   w.i32(degToSemi(day.lon[n - 1]));
-  w.u32(Math.max(0, Math.round(totalTime * 1000)));
-  w.u32(Math.max(0, Math.round(totalTime * 1000)));
+  w.u32(Math.max(0, Math.round(elapsedTime * 1000)));
+  w.u32(Math.max(0, Math.round(timerTime * 1000)));
   w.u32(Math.max(0, Math.min(4294967294, Math.round(totalDist * 100))));
   w.u16(ascent === null ? 0xffff : clampU16(ascent));
   w.u16(descent === null ? 0xffff : clampU16(descent));
@@ -655,8 +663,8 @@ export function encodeFIT(day, opts = {}) {
   w.i32(degToSemi(day.lon[0]));
   w.u8(opts.sport ?? SPORT_CYCLING);
   w.u8(opts.subSport ?? SUB_SPORT_ROAD);
-  w.u32(Math.max(0, Math.round(totalTime * 1000)));
-  w.u32(Math.max(0, Math.round(totalTime * 1000)));
+  w.u32(Math.max(0, Math.round(elapsedTime * 1000)));
+  w.u32(Math.max(0, Math.round(timerTime * 1000)));
   w.u32(Math.max(0, Math.min(4294967294, Math.round(totalDist * 100))));
   w.u16(0xffff); // total_calories 未知
   w.u16(clampU16(avgSpeed * 1000));
@@ -673,7 +681,7 @@ export function encodeFIT(day, opts = {}) {
   writeDefinition(w, 4, 34, ACTIVITY_FIELDS);
   w.u8(0x04);
   w.u32(toFitTime(endMs));
-  w.u32(Math.max(0, Math.round(totalTime * 1000)));
+  w.u32(Math.max(0, Math.round(timerTime * 1000)));
   w.u16(1); // num_sessions
   w.u8(ACTIVITY_MANUAL);
   w.u8(EVENT_ACTIVITY);

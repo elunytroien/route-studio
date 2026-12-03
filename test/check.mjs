@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as G from '../js/gpx.js';
 import * as E from '../js/edit.js';
 import { wgs2gcj, gcj2wgs } from '../js/gcj.js';
+import { parseFIT, encodeFIT } from '../js/fit.js';
 
 // 没有外部文件时造一条可预测的轨迹：直线向东，每点约 11 m，另有 0.05 m 的爬升
 function syntheticGPX(points = 3000) {
@@ -91,3 +92,85 @@ console.log('GCJ 往返误差', (Math.abs(wlon - day.lon[0]) * 111320).toFixed(3
 const gpx = G.toGPX(day);
 const round = G.parseGPX(gpx);
 console.log('GPX 序列化往返点数一致', round.lon.length === day.lon.length);
+
+/* 文件自带汇总优先：有就用文件值，缺了才回落到估算 */
+{
+  const n = day.lon.length;
+  const sparse = new Float64Array(n);
+  for (let i = 0; i < n; i += 1) sparse[i] = (day.total * 0.97 * i) / (n - 1);
+  const withSum = G.applyFileAuthorities(
+    G.makeDay({ name: 't', color: '#000', lon: day.lon, lat: day.lat, ele: day.ele, time: day.time }),
+    { dist: sparse, distance: day.total, timer: 1200, elapsed: 1500, ascent: 321, descent: 210 },
+  );
+  console.log('汇总优先：里程', (withSum.total / 1000).toFixed(3), '应为', (day.total / 1000).toFixed(3),
+    Math.abs(withSum.total - day.total) < 0.01,
+    '| 曲线末端', Math.abs(withSum.dist[n - 1] - day.total) < 0.01,
+    '| 骑行时长', withSum.moving, '应为 1200000', withSum.moving === 1200000,
+    '| 总时长', withSum.duration, '应为 1500000', withSum.duration === 1500000,
+    '| 爬升', withSum.ascent, withSum.ascent === 321);
+
+  const noSum = G.applyFileAuthorities(
+    G.makeDay({ name: 't', color: '#000', lon: day.lon, lat: day.lat, ele: day.ele, time: day.time }),
+    { dist: null, distance: undefined, timer: NaN, elapsed: null },
+  );
+  console.log('无汇总回落：里程保持', Math.abs(noSum.total - day.total) < 0.01,
+    '| 骑行时长保持', noSum.moving === day.moving,
+    '| 总时长保持', noSum.duration === day.duration);
+
+  const bad = new Float64Array(n);
+  for (let i = 0; i < n; i += 1) bad[i] = i < n / 2 ? i * 5 : n * 2.5 - i * 5; // 后半段回退
+  const broken = G.applyFileAuthorities(
+    G.makeDay({ name: 't', color: '#000', lon: day.lon, lat: day.lat, ele: day.ele, time: day.time }),
+    { dist: bad, distance: null },
+  );
+  console.log('非单调距离被拒：里程仍为弦长', Math.abs(broken.total - day.total) < 0.01);
+}
+
+/* 导出保真：读进来的汇总信息要原样写回去 */
+{
+  const d = G.makeDay({ name: 't', color: '#000', lon: day.lon, lat: day.lat, ele: day.ele, time: day.time });
+  G.applyFileAuthorities(d, { dist: null, distance: d.total, timer: 1200, elapsed: 1500, maxSpeed: 12.5 });
+  const back = parseFIT(encodeFIT(d, { created: d.startTime }));
+  const s = back.sessions[0];
+  const lap = back.laps[0];
+  console.log('导出保留汇总：timer', s.total_timer_time, '应为 1200', Math.abs(s.total_timer_time - 1200) < 0.01,
+    '| elapsed', s.total_elapsed_time, '应为 1500', Math.abs(s.total_elapsed_time - 1500) < 0.01,
+    '| max_speed', s.max_speed?.toFixed(2), '应为 12.5', Math.abs(s.max_speed - 12.5) < 0.01,
+    '| lap timer', lap.total_timer_time, Math.abs(lap.total_timer_time - 1200) < 0.01);
+}
+
+/* 骑行时长按位移判：静止段不该计入（旧判据只看间隔，会把它们全算进去） */
+{
+  const lon = []; const lat = []; const time = [];
+  const t0 = 1700000000000;
+  let lon0 = 116;
+  for (let round = 0; round < 2; round += 1) {
+    for (let i = 0; i < 100; i += 1) { // 每 5 s 走 11 m ≈ 2.2 m/s
+      lon.push(lon0); lat.push(36); time.push(t0 + (lon.length) * 5000);
+      lon0 += 0.00012;
+    }
+    if (round === 0) {
+      for (let i = 0; i < 200; i += 1) { lon.push(lon0); lat.push(36); time.push(t0 + (lon.length) * 5000); } // 静止 1000 s
+    }
+  }
+  const d = G.makeDay({ name: 'stop', color: '#000', lon, lat, ele: new Array(lon.length).fill(100), time });
+  // 两端各有一个跨接区间（静止前后各 5 s），允许 ±10 s
+  console.log('静止段不计入骑行时长：', (d.moving / 1000).toFixed(0), 's 应约 1000（间隔法会算成', ((lon.length - 1) * 5), 's）',
+    Math.abs(d.moving / 1000 - 1000) <= 10);
+}
+
+/* 速度曲线稳健化：单点 GPS 跳变不该撑起几十上百 km/h 的尖峰 */
+{
+  const lon = []; const lat = []; const time = [];
+  const t0 = 1700000000000;
+  for (let i = 0; i < 400; i += 1) {
+    lon.push(116 + i * 0.00003); lat.push(36); time.push(t0 + i * 5000); // 每 5 s 约 2.7 m
+  }
+  lon[200] += 0.01; // 一个 1.1 km 的跳点
+  const d = G.makeDay({ name: 'jump', color: '#000', lon, lat, ele: new Array(lon.length).fill(100), time });
+  const sp = Array.from(G.speedProfile(d)).filter(Number.isFinite);
+  const mx = Math.max(...sp);
+  const med = sp.sort((a, b) => a - b)[Math.floor(sp.length / 2)];
+  console.log('跳点被压平：最大', mx.toFixed(1), 'km/h，中位', med.toFixed(1), '| 不超过 60 且为中位的数倍',
+    mx < 60 && mx < med * 8);
+}
