@@ -584,31 +584,6 @@ input[type="range"]::-webkit-slider-thumb {
 
 #map { position: absolute; inset: 0; background: #ece7db; }
 
-#map-msg {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  font-size: 13px;
-  background: rgba(248, 245, 238, 0.86);
-  z-index: 600;
-  pointer-events: none;
-  transition: opacity 0.3s;
-  text-align: center;
-  padding: 0 30px;
-}
-
-#map-msg.hide { opacity: 0; }
-
-#map-msg span {
-  display: block;
-  margin-top: 6px;
-  font-size: 11.5px;
-  color: var(--faint);
-}
-
 #fullscreen {
   position: absolute;
   top: 12px;

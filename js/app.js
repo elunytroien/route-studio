@@ -13,6 +13,27 @@ import { fetchElevation, sampleIndices, PROVIDERS } from './elevation.js';
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+/* 界面偏好：只存导出格式与范围，隐私模式下静默失败 */
+const PREF_KEY = 'route-studio:prefs';
+
+function readPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(PREF_KEY) || '{}') || {};
+  } catch (error) {
+    return {};
+  }
+}
+
+function savePref(key, value) {
+  const prefs = readPrefs();
+  prefs[key] = value;
+  try {
+    localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+  } catch (error) {
+    /* 隐私模式或配额不足，忽略 */
+  }
+}
+
 const PALETTE = ['#1baf7a', '#2a78d6', '#eb6834', '#eda100', '#8a5cd1', '#c2417f', '#0f9b9b', '#7a8b1f', '#b9582a', '#4a7fd4'];
 
 const BASEMAPS = {
@@ -1052,8 +1073,6 @@ function refreshAll() {
   if (state.activeId && !state.days.some((d) => d.id === state.activeId)) {
     state.activeId = state.days.length ? state.days[0].id : null;
   }
-  if (state.days.length) $('#map-msg').classList.add('hide');
-  else showEmptyHint();
   renderLayers(true);
   renderList();
   updateHistoryButtons();
@@ -1554,9 +1573,6 @@ function boundsOf(days) {
 }
 
 function finishLoad() {
-  // 没有轨迹时回到空状态提示，而不是留一块空白
-  if (state.days.length) $('#map-msg').classList.add('hide');
-  else showEmptyHint();
   if (!state.activeId && state.days.length) state.activeId = state.days[0].id;
   if (state.activeId) {
     const day = activeDay();
@@ -1572,19 +1588,13 @@ function finishLoad() {
   updateFolderChrome();
 }
 
-/* 空状态：启动与清空后都停在这里，不预置任何轨迹 */
-const EMPTY_HINT = '把 GPX / FIT 文件或整个文件夹拖到这里'
-  + '<span>或点左上角「打开文件夹」/「载入文件」</span>';
-
-function showEmptyHint() {
-  const msg = $('#map-msg');
-  msg.innerHTML = EMPTY_HINT;
-  msg.classList.remove('hide');
-}
-
 function boot() {
   // 默认不加载任何数据：需要用户显式载入文件、打开文件夹或拖入
   finishLoad();
+  // 恢复上次的导出设置：格式与范围
+  const prefs = readPrefs();
+  if (['gpx', 'fit', 'geojson'].includes(prefs.exportFormat)) $('#export-format').value = prefs.exportFormat;
+  if (['active', 'visible', 'all'].includes(prefs.exportScope)) $('#export-scope').value = prefs.exportScope;
   // 上次打开过的文件夹只提供「继续上次」入口，不自动扫描、不自动载入
   F.loadLastFolder().then((handle) => {
     if (!handle) return;
@@ -1932,6 +1942,9 @@ $('#btn-clear').addEventListener('click', () => {
 });
 
 $('#basemap').addEventListener('change', (ev) => setBasemap(ev.target.value));
+
+$('#export-format').addEventListener('change', (ev) => savePref('exportFormat', ev.target.value));
+$('#export-scope').addEventListener('change', (ev) => savePref('exportScope', ev.target.value));
 
 $('#line-width').addEventListener('input', (ev) => {
   state.lineWidth = Number(ev.target.value);
