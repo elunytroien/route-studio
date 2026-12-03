@@ -60,7 +60,9 @@ export function recompute(day) {
   return day;
 }
 
-export function makeDay({ id, name, date = '', color, lon, lat, ele, time, source = '', note = '', extras = null }) {
+export function makeDay({
+  id, name, date = '', color, lon, lat, ele, time, source = '', note = '', path = '', extras = null,
+}) {
   const n = lon.length;
   const day = {
     id: id || nextId(),
@@ -69,6 +71,9 @@ export function makeDay({ id, name, date = '', color, lon, lat, ele, time, sourc
     note,
     source,
     color,
+    // 相对文件夹路径（如「青甘/D1.gpx」），只有从文件夹树载入的轨迹才有；
+    // 编辑算子一律原样带过去，否则改完一条轨迹它就会掉回「其他」分组。
+    path,
     visible: true,
     edited: false,
     eleSource: '',

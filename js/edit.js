@@ -33,6 +33,7 @@ function build(day, { series, extras }, patch = {}) {
     note: day.note,
     color: day.color,
     source: day.source,
+    path: day.path || '',
     lon: series.lon,
     lat: series.lat,
     ele: series.ele,

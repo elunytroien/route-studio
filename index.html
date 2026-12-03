@@ -15,9 +15,12 @@
       <h1>Route Studio</h1>
       <p class="sub" id="project-sub">GPX / FIT 轨迹查看与编辑</p>
       <div class="load-row">
-        <button type="button" class="btn primary" id="btn-load">载入 GPX / FIT</button>
+        <button type="button" class="btn primary" id="btn-folder">打开文件夹</button>
+        <button type="button" class="btn" id="btn-load">载入文件</button>
         <button type="button" class="btn" id="btn-clear">清空</button>
-        <input type="file" id="file-input" accept=".gpx,.fit,application/gpx+xml" multiple hidden>
+        <button type="button" class="btn" id="btn-resume" hidden>上次</button>
+        <input type="file" id="file-input" accept=".gpx,.fit,.gz,application/gpx+xml" multiple hidden>
+        <input type="file" id="file-input-dir" webkitdirectory directory multiple hidden>
       </div>
       <p class="hint hint-tight" id="load-hint">启动时不加载任何数据，需要手动载入或拖入</p>
     </header>
@@ -107,13 +110,17 @@
 
     <section class="routes">
       <div class="routes-head">
-        <h2>路线</h2>
+        <h2 id="list-title">路线</h2>
         <span class="meta" id="route-summary"></span>
         <div class="rules-actions">
-          <button type="button" class="mini-btn" id="select-all" title="显示全部路线">全选</button>
-          <button type="button" class="mini-btn" id="select-none" title="隐藏全部路线">全不选</button>
+          <button type="button" class="mini-btn" id="btn-close-folder" title="关闭文件夹，已载入的轨迹保留" hidden>✕</button>
+          <button type="button" class="mini-btn" id="select-all" title="载入 / 显示全部">全选</button>
+          <button type="button" class="mini-btn" id="select-none" title="卸载 / 隐藏全部">全不选</button>
           <button type="button" class="mini-btn" id="zoom-selected" title="缩放到可见路线">缩放</button>
         </div>
+      </div>
+      <div class="tree-filter-row" id="tree-filter-row" hidden>
+        <input type="text" id="tree-filter" placeholder="筛选文件名…" spellcheck="false">
       </div>
       <div id="day-list" class="day-list"></div>
     </section>

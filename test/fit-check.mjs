@@ -1,9 +1,33 @@
 // 用 fitdecode 作参照，逐个点比对解析结果；再验证编码器产出的 FIT 能被 fitdecode 读回。
+//
+// 主自检是 check.mjs 与 folder-check.mjs，两者都用内置合成数据、无外部依赖。
+// 这个脚本需要真实 FIT 样本（无法内置：体积大且含个人骑行轨迹），所以：
+//   node test/fit-check.mjs /path/to/fit/目录
+//   FIT_SAMPLES=/path/to/dir node test/fit-check.mjs
+// 找不到样本时只提示并跳过（退出码 0），不会让 CI / 新克隆的人误以为出错。
+// 另外依赖 python3 + fitdecode（pip install fitdecode）作交叉验证。
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { parseFIT, encodeFIT, crc16 } from '/Users/BaL/Library/Mobile Documents/com~apple~CloudDocs/WorkBuddy/WorkBuddy/2026-12-02-19-17-26/route-studio/js/fit.js';
+import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
-const DIR = '/Users/BaL/Library/Mobile Documents/com~apple~CloudDocs/WorkBuddy/WorkBuddy/爬取行者运动数据/export/2025/骑行';
+const HERE = dirname(fileURLToPath(import.meta.url));
+const { parseFIT, encodeFIT, crc16 } = await import(join(HERE, '../js/fit.js'));
+
+const DIR = process.argv[2] || process.env.FIT_SAMPLES || join(HERE, 'fixtures');
+
+if (!existsSync(DIR)) {
+  console.log(`跳过：没有 FIT 样本目录 ${DIR}`);
+  console.log('用 node test/fit-check.mjs <目录> 或 FIT_SAMPLES=<目录> 指定。');
+  process.exit(0);
+}
+
+let hasFitdecode = true;
+try {
+  execFileSync('python3', ['-c', 'import fitdecode'], { stdio: 'ignore' });
+} catch {
+  hasFitdecode = false;
+}
 
 const PY = `
 import fitdecode, json, sys
@@ -36,7 +60,16 @@ function pyRef(file) {
   return JSON.parse(raw);
 }
 
-const files = readdirSync(DIR).filter((f) => f.endsWith('.fit')).slice(0, 12);
+const files = readdirSync(DIR).filter((f) => f.endsWith('.fit')).sort().slice(0, 12);
+if (!files.length) {
+  console.log(`跳过：${DIR} 里没有 .fit 文件`);
+  process.exit(0);
+}
+if (!hasFitdecode) {
+  console.log('跳过：这个脚本以 fitdecode 为参照做逐点比对，需要先 pip install fitdecode。');
+  console.log('（无外部依赖的自检请跑 node test/check.mjs 与 node test/folder-check.mjs）');
+  process.exit(0);
+}
 let pass = 0;
 let fail = 0;
 

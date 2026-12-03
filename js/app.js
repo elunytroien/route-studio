@@ -6,6 +6,7 @@
 import { gcj2wgs, wgs2gcj } from './gcj.js';
 import * as G from './gpx.js';
 import * as E from './edit.js';
+import * as F from './folder.js';
 import { parseFIT, encodeFIT } from './fit.js';
 import { fetchElevation, sampleIndices, PROVIDERS } from './elevation.js';
 
@@ -61,6 +62,12 @@ const state = {
   metricPinned: false,
   collapsed: false,
   busy: false,
+  // ---- 文件夹树。folderRoot 为 null 时退回「平铺列表」模式（拖入/选择文件的老路径）
+  folderRoot: null,
+  folderName: '',
+  folderFilter: '',
+  folderMeta: null,
+  lastHandle: null,
 };
 
 const history = { past: [], future: [] };
@@ -258,15 +265,33 @@ function renderStats() {
   $('#stat-km').textContent = G.formatKm(km);
   $('#stat-up').textContent = hasEle ? Math.round(up) : '–';
   $('#stat-days').textContent = String(vis.length);
-  $('#route-summary').textContent = vis.length === state.days.length
-    ? `${state.days.length} 条`
-    : `${vis.length} / ${state.days.length} 条`;
+  if (state.folderRoot) {
+    const total = (state.folderMeta || {}).matched || 0;
+    const loaded = state.days.filter((d) => d.path).length;
+    $('#route-summary').textContent = `${loaded} / ${total}`;
+  } else {
+    $('#route-summary').textContent = vis.length === state.days.length
+      ? `${state.days.length} 条`
+      : `${vis.length} / ${state.days.length} 条`;
+  }
+  updateFolderChrome();
+}
+
+function dayByPath(path) {
+  if (!path) return null;
+  return state.days.find((d) => d.path === path) || null;
 }
 
 function renderList() {
   const list = $('#day-list');
   list.innerHTML = '';
-  for (const day of state.days) {
+  if (state.folderRoot) renderTreeRows(list);
+  else renderFlatRows(list, state.days);
+  renderStats();
+}
+
+function renderFlatRows(list, days) {
+  for (const day of days) {
     const row = document.createElement('div');
     row.className = 'day-row'
       + (day.id === state.activeId ? ' active' : '')
@@ -300,7 +325,172 @@ function renderList() {
     row.addEventListener('click', () => selectDay(day.id));
     list.append(row);
   }
-  renderStats();
+}
+
+/* ------------------------------------------------------------ 文件夹树 */
+
+function countLoaded(node) {
+  let n = 0;
+  for (const c of node.children) {
+    if (c.kind === 'dir') n += countLoaded(c);
+    else if (dayByPath(c.path)) n += 1;
+  }
+  return n;
+}
+
+function matchNode(node, filter) {
+  if (!filter) return true;
+  if (node.path.toLowerCase().includes(filter)) return true;
+  if (node.kind === 'dir') return node.children.some((c) => matchNode(c, filter));
+  return false;
+}
+
+function renderTreeRows(list) {
+  const filter = state.folderFilter.trim().toLowerCase();
+  const root = state.folderRoot;
+  let shown = 0;
+
+  function walk(node, depth) {
+    for (const child of node.children) {
+      if (!matchNode(child, filter)) continue;
+      if (child.kind === 'dir') {
+        const open = filter ? true : child.expanded;   // 筛选时强制展开，否则命中项藏起来了
+        list.append(dirRow(child, depth, open));
+        if (open) walk(child, depth + 1);
+      } else {
+        list.append(fileRow(child, depth));
+        shown += 1;
+      }
+    }
+  }
+
+  // 根目录自己也是一行，否则顶层文件看起来像凭空出现的
+  const rootOpen = filter ? true : root.expanded;
+  list.append(dirRow(root, 0, rootOpen, true));
+  if (rootOpen) walk(root, 1);
+
+  // 不在树里的轨迹（手动载入的文件、拆分/另存产生的副本）单独兜一块，不能凭空消失
+  const orphans = state.days.filter((d) => !d.path || !fileInTree(root, d.path));
+  if (orphans.length) {
+    const head = document.createElement('div');
+    head.className = 'tree-row tree-orphan-head';
+    head.textContent = `其他轨迹 · ${orphans.length}`;
+    list.append(head);
+    renderFlatRows(list, orphans);
+  }
+
+  if (!shown && !orphans.length) {
+    const empty = document.createElement('p');
+    empty.className = 'tree-empty';
+    empty.textContent = filter ? '没有匹配的文件' : '这个文件夹里没有 GPX / FIT';
+    list.append(empty);
+  }
+}
+
+function fileInTree(node, path) {
+  for (const c of node.children) {
+    if (c.kind === 'dir') { if (fileInTree(c, path)) return true; }
+    else if (c.path === path) return true;
+  }
+  return false;
+}
+
+function dirRow(node, depth, open, isRoot = false) {
+  const row = document.createElement('div');
+  row.className = 'tree-row dir' + (isRoot ? ' root' : '') + (node.error ? ' has-error' : '');
+  row.style.setProperty('--depth', String(depth));
+
+  const tw = document.createElement('span');
+  tw.className = 'twisty' + (open ? ' open' : '');
+  tw.textContent = '▸';
+
+  const loaded = countLoaded(node);
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = loaded > 0 && loaded >= node.count;
+  cb.indeterminate = loaded > 0 && loaded < node.count;
+  cb.disabled = node.count === 0;
+  cb.title = `${loaded} / ${node.count}`;
+  cb.addEventListener('click', (ev) => ev.stopPropagation());
+  cb.addEventListener('change', () => toggleDir(node, cb.checked));
+
+  const name = document.createElement('span');
+  name.className = 'dir-name';
+  name.textContent = node.name || '根目录';
+  name.title = node.error ? `${node.path} · ${node.error}` : (node.path || node.name);
+  const count = document.createElement('span');
+  count.className = 'dir-count';
+  count.textContent = loaded ? `${loaded}/${node.count}` : String(node.count);
+
+  row.append(tw, cb, name, count);
+  row.addEventListener('click', (ev) => {
+    if (ev.target === cb) return;
+    node.expanded = !node.expanded;
+    renderList();
+  });
+  return row;
+}
+
+function fileRow(node, depth) {
+  const day = dayByPath(node.path);
+  const row = document.createElement('div');
+  row.className = 'tree-row file'
+    + (day && day.id === state.activeId ? ' active' : '')
+    + (day && state.hidden.has(day.id) ? ' hidden-day' : '')
+    + (node.error ? ' has-error' : '')
+    + (node.loading ? ' loading' : '');
+  row.style.setProperty('--depth', String(depth));
+
+  const tw = document.createElement('span');
+  tw.className = 'twisty';
+
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = Boolean(day);
+  cb.disabled = node.loading;
+  cb.title = day ? '已载入，取消勾选即卸载' : '勾选载入';
+  cb.addEventListener('click', (ev) => ev.stopPropagation());
+  cb.addEventListener('change', () => { toggleFile(node, cb.checked); });
+
+  const sw = document.createElement('span');
+  sw.className = day ? 'swatch' : 'swatch off';
+  if (day) sw.style.background = day.color;
+
+  const name = document.createElement('span');
+  name.className = day ? 'day-name' : 'day-name idle';
+  name.textContent = node.name;
+  const bits = [node.path];
+  if (day && day.date) bits.push(day.date);
+  if (node.error) bits.push(node.error);
+  name.title = bits.join(' · ');
+
+  const meta = document.createElement('span');
+  meta.className = 'day-meta';
+  if (node.error) { meta.textContent = '失败'; meta.classList.add('err'); }
+  else if (node.loading) meta.textContent = '…';
+  else if (day) meta.textContent = `${G.formatKm(day.total)} km`;
+  else meta.textContent = node.ext.replace('.gz', '');
+
+  row.append(tw, cb, sw, name, meta);
+  if (day && day.edited) {
+    const dot = document.createElement('span');
+    dot.className = 'edit-dot';
+    dot.title = '已编辑';
+    row.append(dot);
+  }
+  row.addEventListener('click', (ev) => {
+    if (ev.target === cb) return;
+    if (day) selectDay(day.id);
+    else if (!node.loading) toggleFile(node, true);
+  });
+  return row;
+}
+
+function toggleVisible(id, visible) {
+  if (visible) state.hidden.delete(id);
+  else state.hidden.add(id);
+  renderLayers();
+  renderList();
 }
 
 /* ------------------------------------------------------------------ 选择 */
@@ -323,13 +513,6 @@ function selectDay(id) {
   renderList();
   renderDetail();
   buildControlMarkers();
-}
-
-function toggleVisible(id, visible) {
-  if (visible) state.hidden.delete(id);
-  else state.hidden.add(id);
-  renderLayers();
-  renderList();
 }
 
 /* ------------------------------------------------------------------ 详情栏 */
@@ -831,6 +1014,8 @@ function refreshAll() {
   if (state.activeId && !state.days.some((d) => d.id === state.activeId)) {
     state.activeId = state.days.length ? state.days[0].id : null;
   }
+  if (state.days.length) $('#map-msg').classList.add('hide');
+  else showEmptyHint();
   renderLayers(true);
   renderList();
   updateHistoryButtons();
@@ -1036,27 +1221,256 @@ function dayFromFIT(buffer, name) {
   return day;
 }
 
+/** 把一个 File 解析成 day（不注册）。gz 已在 F.getNodeFile 里解过。 */
+async function parseFileToDay(file, name) {
+  if (/\.fit$/i.test(file.name)) {
+    const buf = await file.arrayBuffer();
+    return dayFromFIT(buf, name);
+  }
+  const text = await file.text();
+  const parsed = G.parseGPX(text, { fallbackName: name });
+  return dayFromParsed(parsed, name);
+}
+
 async function addFiles(files) {
-  const list = Array.from(files).filter((f) => /\.(gpx|fit)$/i.test(f.name));
+  const list = Array.from(files).filter((f) => /\.(gpx|fit)(\.gz)?$/i.test(f.name));
   if (!list.length) { toast('只支持 .gpx 和 .fit 文件'); return; }
+  const added = [];
   for (const file of list) {
-    const base = file.name.replace(/\.(gpx|fit)$/i, '');
+    const name = F.baseName(file.name);
     try {
-      if (/\.fit$/i.test(file.name)) {
-        const buf = await file.arrayBuffer();
-        registerDay(dayFromFIT(buf, base));
-      } else {
-        const text = await file.text();
-        const parsed = G.parseGPX(text, { fallbackName: base });
-        registerDay(dayFromParsed(parsed, base));
+      let f = file;
+      if (/\.gz$/i.test(file.name)) {
+        if (typeof DecompressionStream !== 'function') throw new Error('浏览器不支持解压 .gz');
+        const stream = file.stream().pipeThrough(new DecompressionStream('gzip'));
+        f = new File([await new Response(stream).arrayBuffer()], file.name.replace(/\.gz$/i, ''));
       }
+      // 手动载入的文件不带路径：它们不属于任何文件夹树，会落在「其他轨迹」分组
+      added.push(await parseFileToDay(f, name));
     } catch (err) {
       toast(`${file.name} 读取失败：${err.message}`);
     }
   }
+  if (!added.length) return;
+  for (const d of added) registerDay(d);
   finishLoad();
   if (state.days.length) map.fitBounds(boundsOf(visibleDays()), { padding: [40, 40] });
 }
+
+/* ------------------------------------------------------ 文件夹：扫描与载入 */
+
+function folderHint() {
+  if (!state.folderRoot) {
+    $('#load-hint').textContent = '启动时不加载任何数据，需要手动载入或拖入';
+    return;
+  }
+  const meta = state.folderMeta || { matched: 0, truncated: false };
+  const loaded = state.days.filter((d) => d.path).length;
+  $('#load-hint').textContent = meta.truncated
+    ? `已扫描 ${meta.matched} 个文件（已截断），勾选 ${loaded} 个`
+    : `共 ${meta.matched} 个文件，已勾选 ${loaded} 个`;
+}
+
+function updateFolderChrome() {
+  const on = Boolean(state.folderRoot);
+  $('#tree-filter-row').hidden = !on;
+  $('#btn-close-folder').hidden = !on;
+  $('#list-title').textContent = on ? '文件' : '路线';
+  if (!on && state.folderFilter) {
+    state.folderFilter = '';
+    $('#tree-filter').value = '';
+  }
+  folderHint();
+  $('#project-sub').textContent = on
+    ? `${state.folderName} · ${state.days.filter((d) => d.path).length} / ${(state.folderMeta || {}).matched || 0} 条`
+    : (state.days.length
+      ? `${state.days.length} 条轨迹 · ${G.formatKm(state.days.reduce((s, d) => s + d.total, 0))} km`
+      : 'GPX / FIT 轨迹查看与编辑');
+}
+
+async function openFolder() {
+  if (!window.showDirectoryPicker) {
+    // 兜底：Safari / Firefox 走 webkitdirectory，浏览器自己递归整棵树
+    $('#file-input-dir').click();
+    return;
+  }
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({
+      id: 'route-studio',
+      mode: 'read',
+      startIn: state.lastHandle || undefined,
+    });
+  } catch (err) {
+    if (err && err.name !== 'AbortError') toast(`无法打开文件夹：${err.message || err.name}`);
+    return;
+  }
+  await adoptFolder(handle);
+}
+
+async function adoptFolder(handle) {
+  const hint = $('#load-hint');
+  const backup = hint.textContent;
+  hint.textContent = '扫描中…';
+  let result;
+  try {
+    result = await F.scanDirectory(handle, {
+      onProgress: ({ scanned }) => { hint.textContent = `扫描中… 已读 ${scanned} 个条目`; },
+    });
+  } catch (err) {
+    hint.textContent = backup;
+    toast(`扫描失败：${err.message || err.name}`);
+    return;
+  }
+
+  state.folderRoot = result.root;
+  state.folderName = result.root.name;
+  state.folderFilter = '';
+  state.folderMeta = { scanned: result.scanned, matched: result.matched, truncated: result.truncated };
+  state.lastHandle = handle;
+  $('#tree-filter').value = '';
+  $('#btn-resume').hidden = true;
+  F.saveLastFolder(handle);
+
+  updateFolderChrome();
+  renderList();
+  if (!result.matched) {
+    toast('这个文件夹里没有 GPX / FIT');
+  } else if (result.truncated) {
+    toast(`文件太多，只扫描了前 ${result.scanned} 个条目`);
+  } else {
+    toast(`找到 ${result.matched} 个文件，勾选即上图`);
+  }
+}
+
+async function resumeLastFolder() {
+  const handle = state.lastHandle || await F.loadLastFolder();
+  if (!handle) { toast('没有上次的文件夹'); return; }
+  try {
+    let perm = await handle.queryPermission({ mode: 'read' });
+    if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'read' });
+    if (perm !== 'granted') { toast('没有读取这个文件夹的权限'); return; }
+  } catch (err) {
+    toast('无法恢复上次的文件夹，请重新选择');
+    return;
+  }
+  state.lastHandle = handle;
+  await adoptFolder(handle);
+}
+
+function closeFolder() {
+  state.folderRoot = null;
+  state.folderName = '';
+  state.folderFilter = '';
+  state.folderMeta = null;
+  $('#tree-filter').value = '';
+  updateFolderChrome();
+  renderList();
+  toast('已关闭文件夹，已载入的轨迹保留');
+}
+
+/** 解析一个树节点，但不入 state.days —— 批量载入时由调用方一次性提交 */
+async function parseNode(node) {
+  node.loading = true;
+  node.error = '';
+  renderList();
+  try {
+    const file = await F.getNodeFile(node);
+    const day = await parseFileToDay(file, F.baseName(node.name));
+    day.path = node.path;
+    return day;
+  } finally {
+    node.loading = false;
+  }
+}
+
+async function toggleFile(node, on) {
+  if (state.busy) return;
+  if (on) {
+    if (dayByPath(node.path)) return;
+    state.busy = true;
+    let day;
+    try {
+      day = await parseNode(node);
+    } catch (err) {
+      node.error = err && err.message ? err.message : '读取失败';
+      state.busy = false;
+      renderList();
+      toast(`${node.name} 读取失败：${node.error}`);
+      return;
+    }
+    state.busy = false;
+    const first = state.days.length === 0;
+    commit(state.days.concat([day]), null);
+    state.activeId = day.id;
+    selectDay(day.id);
+    if (first) map.fitBounds(boundsOf([day]), { padding: [40, 40] });
+  } else {
+    unloadPaths([node.path]);
+  }
+}
+
+function toggleDir(node, on) {
+  const nodes = F.collectFiles(node);
+  if (on) loadMany(nodes);
+  else unloadPaths(nodes.map((n) => n.path));
+}
+
+async function loadMany(nodes) {
+  const todo = nodes.filter((n) => !dayByPath(n.path));
+  if (!todo.length) return;
+  if (todo.length > 40) {
+    if (!window.confirm(`要载入 ${todo.length} 个文件吗？文件多时占用内存较多。`)) return;
+  }
+  const before = state.days.slice();
+  const added = [];
+  let failed = 0;
+  for (let i = 0; i < todo.length; i += 1) {
+    const node = todo[i];
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      added.push(await parseNode(node));
+    } catch (err) {
+      failed += 1;
+      node.error = err && err.message ? err.message : '读取失败';
+    }
+    if (i % 4 === 3 || i === todo.length - 1) {
+      toast(`载入 ${i + 1} / ${todo.length}`);
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  if (!added.length) {
+    renderList();
+    toast(failed ? `全部失败（${failed} 个）` : '没有可载入的文件');
+    return;
+  }
+  history.past.push(before);
+  if (history.past.length > 40) history.past.shift();
+  history.future.length = 0;
+  state.days = before.concat(added);
+  refreshAll();
+  map.fitBounds(boundsOf(visibleDays()), { padding: [40, 40] });
+  toast(failed ? `载入 ${added.length} 个，失败 ${failed} 个` : `载入 ${added.length} 个文件`);
+}
+
+function unloadPaths(paths) {
+  const set = new Set(paths);
+  const removed = state.days.filter((d) => set.has(d.path));
+  if (!removed.length) return;
+  const edited = removed.filter((d) => d.edited);
+  if (edited.length) {
+    const names = edited.slice(0, 3).map((d) => d.name).join('、');
+    const more = edited.length > 3 ? ` 等 ${edited.length} 条` : '';
+    if (!window.confirm(`${names}${more}已修改过，卸载会丢掉修改（可先导出）。继续？`)) {
+      renderList();
+      return;
+    }
+  }
+  commit(state.days.filter((d) => !set.has(d.path)), null);
+  toast(`已卸载 ${removed.length} 条`);
+}
+
 
 function boundsOf(days) {
   const b = L.latLngBounds([]);
@@ -1083,13 +1497,12 @@ function finishLoad() {
   updateHistoryButtons();
   renderDetail();
   buildControlMarkers();
-  $('#project-sub').textContent = state.days.length
-    ? `${state.days.length} 条轨迹 · ${G.formatKm(state.days.reduce((s, d) => s + d.total, 0))} km`
-    : 'GPX / FIT 轨迹查看与编辑';
+  updateFolderChrome();
 }
 
 /* 空状态：启动与清空后都停在这里，不预置任何轨迹 */
-const EMPTY_HINT = '把 GPX / FIT 文件拖到这里<span>或点左上角「载入 GPX / FIT」</span>';
+const EMPTY_HINT = '把 GPX / FIT 文件或整个文件夹拖到这里'
+  + '<span>或点左上角「打开文件夹」/「载入文件」</span>';
 
 function showEmptyHint() {
   const msg = $('#map-msg');
@@ -1098,8 +1511,17 @@ function showEmptyHint() {
 }
 
 function boot() {
-  // 默认不加载任何数据：需要用户显式载入文件或拖入
+  // 默认不加载任何数据：需要用户显式载入文件、打开文件夹或拖入
   finishLoad();
+  // 上次打开过的文件夹只提供「继续上次」入口，不自动扫描、不自动载入
+  F.loadLastFolder().then((handle) => {
+    if (!handle) return;
+    state.lastHandle = handle;
+    const btn = $('#btn-resume');
+    btn.textContent = handle.name.length > 12 ? `${handle.name.slice(0, 11)}…` : handle.name;
+    btn.title = `继续打开上次的文件夹：${handle.name}`;
+    btn.hidden = false;
+  }).catch(() => {});
 }
 
 /* ------------------------------------------------------------------ 导出 */
@@ -1395,6 +1817,32 @@ $('#file-input').addEventListener('change', (ev) => {
   ev.target.value = '';
 });
 
+$('#btn-folder').addEventListener('click', openFolder);
+$('#btn-resume').addEventListener('click', resumeLastFolder);
+$('#btn-close-folder').addEventListener('click', closeFolder);
+
+$('#file-input-dir').addEventListener('change', (ev) => {
+  const files = Array.from(ev.target.files);
+  ev.target.value = '';
+  if (!files.length) return;
+  const { root, matched } = F.buildTreeFromFiles(files);
+  if (!matched) { toast('这个文件夹里没有 GPX / FIT'); return; }
+  state.folderRoot = root;
+  state.folderName = root.name;
+  state.folderFilter = '';
+  state.folderMeta = { scanned: files.length, matched, truncated: false };
+  $('#tree-filter').value = '';
+  $('#btn-resume').hidden = true;
+  updateFolderChrome();
+  renderList();
+  toast(`找到 ${matched} 个文件，勾选即上图`);
+});
+
+$('#tree-filter').addEventListener('input', (ev) => {
+  state.folderFilter = ev.target.value;
+  renderList();
+});
+
 $('#btn-clear').addEventListener('click', () => {
   if (!state.days.length) return;
   history.past.push(state.days);
@@ -1408,7 +1856,7 @@ $('#btn-clear').addEventListener('click', () => {
   refreshAll();
   finishLoad();
   map.setView([35.6, 100.4], 5);
-  toast('已清空');
+  toast(state.folderRoot ? '已卸载全部，文件夹还在' : '已清空');
 });
 
 $('#basemap').addEventListener('change', (ev) => setBasemap(ev.target.value));
@@ -1447,12 +1895,26 @@ $$('[data-op]').forEach((btn) => btn.addEventListener('click', () => applyOp(btn
 $$('[data-nudge]').forEach((btn) => btn.addEventListener('click', () => nudge(btn.dataset.nudge)));
 
 $('#select-all').addEventListener('click', () => {
+  if (state.folderRoot) {
+    // 树模式下「全选」= 载入当前筛选结果里的所有文件（逐个 await，界面不卡死）
+    const filter = state.folderFilter.trim().toLowerCase();
+    const nodes = F.collectFiles(state.folderRoot).filter((n) => !filter || n.path.toLowerCase().includes(filter));
+    if (!nodes.length) { toast(filter ? '筛选结果里没有文件' : '这个文件夹里没有文件'); return; }
+    loadMany(nodes);
+    return;
+  }
   state.hidden.clear();
   renderLayers();
   renderList();
 });
 
 $('#select-none').addEventListener('click', () => {
+  if (state.folderRoot) {
+    const paths = state.days.filter((d) => d.path).map((d) => d.path);
+    if (!paths.length) { toast('没有已载入的文件'); return; }
+    unloadPaths(paths);
+    return;
+  }
   for (const d of state.days) state.hidden.add(d.id);
   renderLayers();
   renderList();
@@ -1555,6 +2017,102 @@ document.addEventListener('keydown', (ev) => {
   }
 });
 
+/* 拖入：文件走 addFiles，目录走递归。
+ * 拖目录时 dataTransfer.files 是空的（或者只有第一层），真正的内容必须从
+ * webkitGetAsEntry() 自己挖；readEntries 每轮最多 100 项，必须循环读到空数组。 */
+function readEntry(entry) {
+  return new Promise((resolve) => {
+    const reader = entry.createReader();
+    const out = [];
+    const step = () => {
+      reader.readEntries((batch) => {
+        if (!batch.length) { resolve(out); return; }
+        out.push(...batch);
+        step();
+      }, () => resolve(out));
+    };
+    step();
+  });
+}
+
+async function collectDropped(entry, prefix, out) {
+  if (F.isIgnored(entry.name)) return;      // ._D1.gpx 的扩展名也是 .gpx，必须按名字先滤掉
+  if (entry.isFile) {
+    if (F.trackExt(entry.name)) {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      out.push({ file, path: prefix ? `${prefix}/${entry.name}` : entry.name });
+    }
+    return;
+  }
+  if (!entry.isDirectory) return;
+  if (prefix) prefix += '/';
+  const children = await readEntry(entry);
+  for (const child of children) {
+    // eslint-disable-next-line no-await-in-loop
+    await collectDropped(child, prefix + entry.name, out);
+  }
+}
+
+async function dropItems(dataTransfer) {
+  const items = Array.from(dataTransfer.items || []);
+  const entries = items
+    .filter((it) => it.kind === 'file' && typeof it.webkitGetAsEntry === 'function')
+    .map((it) => it.webkitGetAsEntry())
+    .filter(Boolean);
+
+  if (!entries.length || entries.every((e) => e.isFile)) {
+    addFiles(dataTransfer.files);
+    return;
+  }
+
+  // 有目录：先递归收集成一个「临时文件夹树」，和 FSA 的结果同构
+  toast('正在读取拖入的文件夹…');
+  const picked = [];
+  for (const entry of entries) {
+    // eslint-disable-next-line no-await-in-loop
+    await collectDropped(entry, '', picked);
+  }
+  if (!picked.length) { toast('没有找到 GPX / FIT'); return; }
+
+  // 单个文件夹拖进来时，它的名字就是根；拖多个时建一个虚拟根，各自成为第一层。
+  // 这一步不做对，树里会出现「拖入团 > 拖入团 > ...」这种同名嵌套。
+  const single = entries.length === 1 && entries[0].isDirectory;
+  const skip = single ? 1 : 0;
+  const rootName = single ? entries[0].name : '拖入的文件夹';
+  const root = { kind: 'dir', name: rootName, path: '', children: [], expanded: true, count: 0, error: '' };
+  for (const { file, path } of picked) {
+    const parts = path.split('/');
+    const name = parts[parts.length - 1];
+    let node = root;
+    for (let i = skip; i < parts.length - 1; i += 1) {
+      let sub = node.children.find((c) => c.kind === 'dir' && c.name === parts[i]);
+      if (!sub) {
+        sub = {
+          kind: 'dir', name: parts[i], path: node.path ? `${node.path}/${parts[i]}` : parts[i],
+          children: [], expanded: true, count: 0, error: '',
+        };
+        node.children.push(sub);
+      }
+      node = sub;
+    }
+    node.children.push({
+      kind: 'file', name, path: parts.slice(skip).join('/'), handle: null, file,
+      ext: F.trackExt(name), loading: false, error: '',
+    });
+  }
+  F.finalizeTree(root);
+
+  state.folderRoot = root;
+  state.folderName = rootName;
+  state.folderFilter = '';
+  state.folderMeta = { scanned: picked.length, matched: root.count, truncated: false };
+  $('#tree-filter').value = '';
+  $('#btn-resume').hidden = true;
+  updateFolderChrome();
+  renderList();
+  toast(`找到 ${root.count} 个文件，勾选即上图`);
+}
+
 const dropTarget = document.body;
 ['dragenter', 'dragover'].forEach((type) => dropTarget.addEventListener(type, (ev) => {
   if (!ev.dataTransfer || !Array.from(ev.dataTransfer.types).includes('Files')) return;
@@ -1564,7 +2122,7 @@ const dropTarget = document.body;
 ['dragleave', 'drop'].forEach((type) => dropTarget.addEventListener(type, (ev) => {
   if (type === 'drop') {
     ev.preventDefault();
-    if (ev.dataTransfer.files.length) addFiles(ev.dataTransfer.files);
+    if (ev.dataTransfer) dropItems(ev.dataTransfer);
   }
   if (type === 'dragleave' && ev.relatedTarget) return;
   dropTarget.classList.remove('dropping');
@@ -1575,7 +2133,11 @@ selectionLine = L.polyline([], {
 });
 
 // 调试钩子：便于在真实浏览器里检查地图与状态，不影响功能
-window.__studio = { state, map, get activeDay() { return activeDay(); }, drawChart };
+window.__studio = {
+  state, map, F, folder: F,
+  get activeDay() { return activeDay(); },
+  drawChart,
+};
 
 setBasemap('amap');
 renderDetail();
