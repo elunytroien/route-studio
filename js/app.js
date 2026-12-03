@@ -634,13 +634,17 @@ function renderDetail() {
   const src = day.eleSource ? `高程：${day.eleSource}` : day.hasEle ? '高程：文件自带' : '高程：缺失';
   $('#detail-sub').textContent = `${day.lon.length.toLocaleString('en-US')} 点 · ${src}${day.edited ? ' · 已编辑' : ''}`;
 
+  // 3 列栅格：第一行核心指标，第二行总口径与来源，第三行地形。
+  // 移动均速与总均速上下错开，正好对照两种口径的差。
   const stats = [
     ['里程', `${G.formatKm(day.total)} km`],
+    ['骑行时长', G.formatDuration(day.moving)],
+    ['移动均速', movingSpeed(day)],
+    ['总时长', G.formatDuration(day.duration)],
+    ['总均速', overallSpeed(day)],
+    ['来源', day.source || '—'],
     ['爬升', day.hasEle ? `${Math.round(day.ascent)} m` : '—'],
     ['下降', day.hasEle ? `${Math.round(day.descent)} m` : '—'],
-    ['时长', G.formatDuration(day.duration)],
-    ['均速', averageSpeed(day)],
-    ['来源', day.source || '—'],
   ];
   const box = $('#detail-stats');
   box.innerHTML = '';
@@ -656,7 +660,14 @@ function renderDetail() {
   drawChart();
 }
 
-function averageSpeed(day) {
+/** 移动均速：里程 ÷ 骑行时长（剔除停车），与码表、行者、FIT avg_speed 同口径。 */
+function movingSpeed(day) {
+  if (!Number.isFinite(day.moving) || !day.moving) return '—';
+  return `${(day.total / (day.moving / 1000) * 3.6).toFixed(1)} km/h`;
+}
+
+/** 总均速：里程 ÷ 首末时间戳跨度，把停车时间一并算进分母。 */
+function overallSpeed(day) {
   if (!Number.isFinite(day.startTime) || !day.duration) return '—';
   return `${(day.total / (day.duration / 1000) * 3.6).toFixed(1)} km/h`;
 }
@@ -1080,6 +1091,28 @@ function selectionIndices(day) {
   return [Math.min(a, b), Math.max(a, b)];
 }
 
+/* 「下一条」按列表里看到的顺序算，而不是 state.days 的载入顺序。
+ * 文件夹模式下列表是文件树的自然序，state.days 记的却是勾选先后：先勾 1606 再勾 1331，
+ * 列表里 1331 在上面，数组里它却在末尾 —— 直接按数组下标找下一条，就会误报
+ * 「已经是最后一条」；如果错位发生在中间，还会跨过别的轨迹悄悄合错对象。 */
+function listedDays() {
+  const root = state.folderRoot;
+  if (!root) return state.days.slice();
+  const out = [];
+  const seen = new Set();
+  const walk = (node) => {
+    for (const child of node.children) {
+      if (child.kind === 'dir') { walk(child); continue; }
+      const day = dayByPath(child.path);
+      if (day && !seen.has(day.id)) { seen.add(day.id); out.push(day); }
+    }
+  };
+  walk(root);
+  // 树里没有的（手动载入、拆分产生的副本）排在最后，与「其他轨迹」分组的位置一致
+  for (const d of state.days) if (!seen.has(d.id)) out.push(d);
+  return out;
+}
+
 function applyOp(op) {
   const day = activeDay();
   if (!day) {
@@ -1109,13 +1142,25 @@ function applyOp(op) {
     days.splice(index, 1, ...E.splitDay(day, a));
     commit(days, '已拆分为两条');
   } else if (op === 'merge') {
-    if (index >= state.days.length - 1) { toast('已经是最后一条，没有可合并的下一条'); return; }
-    const next = state.days[index + 1];
+    // 合并目标取列表里的下一条，两条在 state.days 里不一定相邻
+    const list = listedDays();
+    const pos = list.findIndex((d) => d.id === day.id);
+    const next = pos >= 0 && pos < list.length - 1 ? list[pos + 1] : null;
+    if (!next) {
+      toast(pos === list.length - 1
+        ? '已经是最后一条，没有可合并的下一条'
+        : '后面没有已载入的轨迹，先勾选再合并');
+      return;
+    }
     const gap = G.haversine(
       day.lon[day.lon.length - 1], day.lat[day.lat.length - 1],
       next.lon[0], next.lat[0],
     );
-    days.splice(index, 2, E.mergeDays(day, next));
+    const merged = E.mergeDays(day, next);
+    const ia = days.indexOf(day);
+    const ib = days.indexOf(next);
+    days.splice(Math.max(ia, ib), 1);
+    days.splice(Math.min(ia, ib), 1, merged);
     commit(days, gap > 500
       ? `已合并，两端端点相距 ${(gap / 1000).toFixed(1)} km，会多出一段直线`
       : '已与下一条合并');

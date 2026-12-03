@@ -49,13 +49,15 @@ body { font-size: 13px; line-height: 1.55; }
   min-height: 0;
 }
 
-/* 上半部分（标题/统计/设置）在空间不足时自己滚动，
-   把剩余高度优先留给路线列表 —— 列表是主要导航，不能被挤出视口。 */
-/* 操控面板永不被压缩：文件再多也只压缩下面的路线列表。
-   （之前这里是 flex:0 1 auto + overflow:auto，文件一多就被压成 0 高度） */
+/* 上半部分（标题/统计/设置）正常按内容占高；只有窗口很矮时才允许它自己被压缩并滚动，
+   而且 .routes 有 min-height 兜底 —— 列表是主要导航，不能被压成一条缝。
+   （早先这里是 flex:0 1 auto + overflow:auto 但没有下限，文件一多就被压成 0 高度） */
 #sidebar-top {
-  flex: 0 0 auto;
-  overflow: visible;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 #map-shell {
@@ -254,44 +256,77 @@ input[type="range"]::-webkit-slider-thumb {
 
 .badge.on { background: var(--accent-soft); color: #145741; }
 
-.range-block { margin: 9px 0 11px; }
+/* 编辑工具区：侧栏纵向空间宝贵，控件一律压到最紧。
+   选区从「四行（标签行 + 滑块行 ×2）」改成「三列两行」（标签 / 滑块 / 读数），
+   单独省下约 45 px；按钮改三列两行再省一行。 */
+.card-edit { padding-bottom: 9px; }
+.card-edit h2 { margin-bottom: 6px; }
+.card-edit .load-row { gap: 5px; }
+.card-edit .load-row .btn { padding: 4px 9px; }
 
-.range-head {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: var(--muted);
-  margin-bottom: 1px;
+.edit-hint {
+  margin: 5px 0 0;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.range-head b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.range-block {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 0 7px;
+  margin: 6px 0 8px;
+}
+
+.range-label { font-size: 11px; color: var(--muted); }
+
+.range-value {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.range-block input[type="range"] { height: 16px; }
 
 .btn-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+/* 三列放 4 字标签：字号和内边距都得收，否则「删除选区」会被挤到换行 */
+.btn-grid .btn {
+  padding: 4px 2px;
+  font-size: 11.5px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nudge {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 7px;
+  margin-top: 7px;
   flex-wrap: wrap;
 }
 
-.nudge-label { font-size: 12px; color: var(--muted); }
-.nudge select { width: auto; }
+.nudge-label { font-size: 11.5px; color: var(--muted); }
+.nudge select { width: auto; padding: 3px 5px; font-size: 12px; }
 
 .nudge-pad {
   display: grid;
-  grid-template-columns: repeat(3, 30px);
-  grid-template-rows: repeat(2, 26px);
+  grid-template-columns: repeat(3, 26px);
+  grid-template-rows: repeat(2, 21px);
   gap: 3px;
   margin-left: auto;
 }
 
-.nudge-pad .btn { padding: 0; font-size: 13px; }
+.nudge-pad .btn { padding: 0; font-size: 12px; line-height: 1; }
 
 .nudge-pad [data-nudge="up"] { grid-column: 2; grid-row: 1; }
 .nudge-pad [data-nudge="left"] { grid-column: 1; grid-row: 2; }
@@ -314,7 +349,9 @@ input[type="range"]::-webkit-slider-thumb {
 .routes {
   padding: 9px 18px 6px;
   flex: 1 1 auto;
-  min-height: 0;
+  /* 下限：控制区再长也不能把列表压成一条缝。窗口够高时这条不生效，
+     只有窗口偏矮才由 #sidebar-top 自己滚动来腾地方。 */
+  min-height: 110px;
   display: flex;
   flex-direction: column;
   overflow: hidden;

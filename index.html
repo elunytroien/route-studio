@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Route Studio · 轨迹查看与编辑</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=3">
 </head>
 <body>
 <div id="app">
@@ -50,7 +50,7 @@
       <p class="hint hint-tight" id="crs-hint"></p>
     </section>
 
-    <section class="card">
+    <section class="card card-edit">
       <h2>编辑 <span class="badge" id="edit-state">浏览</span></h2>
       <div class="load-row">
         <button type="button" class="btn" id="btn-edit">进入编辑模式</button>
@@ -59,20 +59,22 @@
       </div>
 
       <div id="edit-tools" hidden>
-        <p class="hint">拖动轨迹上的圆点改变走线，附近的点会跟着平滑位移。</p>
+        <p class="hint edit-hint">拖动圆点改变走线，邻近点平滑跟随。</p>
         <div class="range-block">
-          <div class="range-head"><span>起点</span><b id="range-a-label">0.0 km</b></div>
+          <span class="range-label">起点</span>
           <input type="range" id="range-a" min="0" max="1000" value="0">
-          <div class="range-head"><span>终点</span><b id="range-b-label">0.0 km</b></div>
+          <b class="range-value" id="range-a-label">0.0 km</b>
+          <span class="range-label">终点</span>
           <input type="range" id="range-b" min="0" max="1000" value="1000">
+          <b class="range-value" id="range-b-label">0.0 km</b>
         </div>
         <div class="btn-grid">
-          <button type="button" class="btn" data-op="slice">裁剪到选区</button>
-          <button type="button" class="btn" data-op="delete">删除选区</button>
-          <button type="button" class="btn" data-op="reverse">反转方向</button>
-          <button type="button" class="btn" data-op="split">在起点处拆分</button>
-          <button type="button" class="btn" data-op="merge">与下一条合并</button>
-          <button type="button" class="btn" data-op="reset">还原这条</button>
+          <button type="button" class="btn" data-op="slice" title="裁剪到选区">裁剪选区</button>
+          <button type="button" class="btn" data-op="delete" title="删除选区内的点">删除选区</button>
+          <button type="button" class="btn" data-op="reverse" title="反转方向">反转方向</button>
+          <button type="button" class="btn" data-op="split" title="在起点滑块处拆分">起点拆分</button>
+          <button type="button" class="btn" data-op="merge" title="与列表中的下一条合并">合并下条</button>
+          <button type="button" class="btn" data-op="reset" title="还原为载入时的样子">还原这条</button>
         </div>
         <div class="nudge">
           <span class="nudge-label">整体平移</span>
@@ -224,6 +226,6 @@
 </div>
 
 <script src="vendor/leaflet/leaflet.js"></script>
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>
