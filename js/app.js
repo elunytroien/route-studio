@@ -658,8 +658,11 @@ function renderDetail() {
   const editedNote = day.edited ? ' · 已编辑（统计按几何重算）' : '';
   $('#detail-sub').textContent = `${day.lon.length.toLocaleString('en-US')} 点 · ${src}${editedNote}${estimated ? ' · * 为估算值' : ''}`;
 
-  // 3 列栅格：第一行核心指标，第二行总口径与来源，第三行地形。
-  // 移动均速与总均速上下错开，正好对照两种口径的差。
+  // 3 列栅格，按语义成行：
+  //   里程/爬升/下降 —— 几何与地形
+  //   开始/结束/总时长 —— 时间窗（结束 = 开始 + 总时长，与码表、Strava 一致）
+  //   骑行时长/移动均速/总均速 —— 两个口径的速度，上下错开正好对照
+  //   来源
   // 第三项是悬停说明：文件自带的值不标注，靠几何反推的标 * 并解释成因。
   const stats = [];
   const add = (label, value, hint) => {
@@ -668,18 +671,35 @@ function renderDetail() {
   };
   add('里程', `${G.formatKm(day.total)} km`, day.distSource === 'file' ? ''
     : '按相邻点弦长累加：采样越稀越短，4 秒记录一般偏短 1~3%');
-  add('骑行时长', G.formatDuration(day.moving), day.summary && day.summary.timer ? ''
-    : '按「区间速度 > 1.1 km/h」累加，与码表自动暂停可能差几秒');
-  add('移动均速', movingSpeed(day));
-  add('总时长', G.formatDuration(day.duration));
-  add('总均速', overallSpeed(day));
-  add('来源', day.source || '—');
   add('爬升', Number.isFinite(day.ascent) ? `${Math.round(day.ascent)} m` : '—',
     Number.isFinite(day.ascent) && day.ascentSource !== 'file'
       ? '按 80 m 水平平滑 + 20 m 滞回估算，与气压计/平台口径可能不同' : '');
   add('下降', Number.isFinite(day.descent) ? `${Math.round(day.descent)} m` : '—',
     Number.isFinite(day.descent) && day.ascentSource !== 'file'
       ? '按 80 m 水平平滑 + 20 m 滞回估算，与气压计/平台口径可能不同' : '');
+
+  // 结束时刻按「开始 + 总时长」算，而不是最后一个记录点的时刻：设备停表前
+  // 可能已经不再记点（最长的一条差 14 小时 36 分），Garmin/Strava 也是这么
+  // 反推结束时间的。总时长缺失时才退回末点。
+  const startMs = day.startTime;
+  const endMs = Number.isFinite(startMs) && Number.isFinite(day.duration)
+    ? startMs + day.duration
+    : day.endTime;
+  const sameDay = Number.isFinite(startMs) && Number.isFinite(endMs)
+    && new Date(startMs).toDateString() === new Date(endMs).toDateString();
+  stats.push(['开始', formatClock(startMs, sameDay), '第一个记录点的时刻']);
+  stats.push(['结束', formatClock(endMs, sameDay),
+    '开始 + 总时长，即设备停表时刻；可能晚于最后一个记录点']);
+  // 总时长的说明手动挂：add() 会把带说明的项标成 *，而 * 在本项目里专指估算值
+  stats.push(['总时长', G.formatDuration(day.duration),
+    day.summary && day.summary.elapsed
+      ? '首个记录点到设备停表时刻，含停车与末点之后未记点的空转' : '']);
+
+  add('骑行时长', G.formatDuration(day.moving), day.summary && day.summary.timer ? ''
+    : '按「区间速度 > 1.1 km/h」累加，与码表自动暂停可能差几秒');
+  add('移动均速', movingSpeed(day));
+  add('总均速', overallSpeed(day));
+  add('来源', day.source || '—');
   const box = $('#detail-stats');
   box.innerHTML = '';
   for (const [k, v, hint] of stats) {
@@ -699,6 +719,18 @@ function renderDetail() {
 function movingSpeed(day) {
   if (!Number.isFinite(day.moving) || !day.moving) return '—';
   return `${(day.total / (day.moving / 1000) * 3.6).toFixed(1)} km/h`;
+}
+
+/** 时刻：同日只显示 HH:MM，跨天补上月日，免得「结束 06:59」看不出是第二天。 */
+function formatClock(ms, sameDay) {
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (sameDay) return `${hh}:${mm}`;
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${mo}-${dd} ${hh}:${mm}`;
 }
 
 /** 总均速：里程 ÷ 首末时间戳跨度，把停车时间一并算进分母。 */
