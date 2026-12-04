@@ -174,3 +174,63 @@ console.log('GPX 序列化往返点数一致', round.lon.length === day.lon.leng
   console.log('跳点被压平：最大', mx.toFixed(1), 'km/h，中位', med.toFixed(1), '| 不超过 60 且为中位的数倍',
     mx < 60 && mx < med * 8);
 }
+
+/* 合并两条带汇总的记录：距离要接起来，运动时间要相加，不能重算成弦长 */
+{
+  const t0 = 1700000000000;
+  // 每段 100 点、4 s 一步；设备记的累计距离是每步 12.5 m，与几何弦长（约 11.1 m）不同
+  const part = (lon0, offsetMs, timer, maxSpeed, ascent, descent) => {
+    const lon = []; const lat = []; const time = [];
+    for (let i = 0; i < 100; i += 1) {
+      lon.push(lon0 + i * 0.0001);
+      lat.push(36);
+      time.push(t0 + offsetMs + i * 4000);
+    }
+    const d = G.makeDay({ name: 'p', lon, lat, ele: new Array(100).fill(100), time });
+    const dd = new Float64Array(100);
+    for (let i = 1; i < 100; i += 1) dd[i] = dd[i - 1] + 12.5;
+    G.applyFileAuthorities(d, {
+      dist: dd, distance: dd[99], timer, elapsed: 396, maxSpeed, ascent, descent,
+    });
+    return d;
+  };
+  // 第一段 0–396 s；第二段 996 s 起，中间空 600 s，起点在 1.7 km 外
+  const a = part(116, 0, 380, 8, 10, 5);
+  const b = part(116.02, 996000, 500, 9, 7, 3);
+
+  const m = E.mergeDays(a, b);
+  const sn = parseFIT(encodeFIT(m, { created: t0 })).sessions[0] || {};
+  console.log('合并保留汇总：里程', m.total.toFixed(1), '应为 2475 | 骑行时长', (m.moving / 1000).toFixed(0),
+    '应为 880 | 爬升/下降', m.ascent, m.descent, '应为 17/8',
+    '| 导出 timer', sn.total_timer_time, 'elapsed', sn.total_elapsed_time,
+    '| 均速', (sn.avg_speed * 3.6).toFixed(2), '应为 10.13 | 极速', (sn.max_speed * 3.6).toFixed(1), '应为 32.4',
+    Math.abs(m.total - 2475) < 0.5 && Math.abs(m.moving / 1000 - 880) < 1
+      && m.ascent === 17 && m.descent === 8
+      && Math.abs(sn.total_timer_time - 880) < 1 && Math.abs(sn.total_elapsed_time - 1392) < 1
+      && Math.abs(sn.avg_speed * 3.6 - 10.13) < 0.05 && Math.abs(sn.max_speed * 3.6 - 32.4) < 0.1);
+}
+
+/* 没有汇总时导出不能拿首末跨度当运动时间（中间 10 分钟空档要扣掉） */
+{
+  const t0 = 1700000000000;
+  const lon = []; const lat = []; const time = [];
+  const run = (n) => {
+    for (let i = 0; i < n; i += 1) {
+      lon.push(116 + lon.length * 0.0001);
+      lat.push(36);
+      time.push(time.length ? time[time.length - 1] + 5000 : t0);
+    }
+  };
+  run(60); // 300 s
+  // 原地停 600 s：位置不变，只把时间推后
+  lon.push(lon[lon.length - 1]); lat.push(36); time.push(time[time.length - 1] + 600000);
+  run(60); // 再走 300 s
+
+  const d = G.makeDay({ name: 'gap', lon, lat, ele: new Array(lon.length).fill(100), time });
+  const sn = parseFIT(encodeFIT(d)).sessions[0] || {};
+  const span = (d.time[d.time.length - 1] - d.time[0]) / 1000;
+  console.log('无汇总导出扣除空档：timer', sn.total_timer_time, '应约', (d.moving / 1000).toFixed(0),
+    '（跨度', span.toFixed(0), '）| elapsed', sn.total_elapsed_time, '应为', span,
+    Math.abs(sn.total_timer_time - d.moving / 1000) < 2
+      && sn.total_timer_time < span - 500 && Math.abs(sn.total_elapsed_time - span) < 1);
+}

@@ -619,19 +619,31 @@ export function encodeFIT(day, opts = {}) {
 
   // 文件自带的汇总优先。读进来的 FIT 由 applyFileAuthorities 把它记在 day.summary
   // 上；导出时若仍用首末跨度当运动时间，一趟 6 小时 14 分的骑行会被写成 10 小时
-  // 31 分，均速随之掉三分之一。GPX 没有汇总，才回落到跨度。
+  // 31 分，均速随之掉三分之一。
+  //
+  // 没有汇总时退回 recompute 的 moving，而不是首末跨度：跨度里含午饭、等人、
+  // 两段之间的空档，拿它当分母会把均速压掉一大半（合并两条记录时尤其明显）。
+  // 只有连时间轴都没有、moving 也算不出来时，才用跨度兜底。
   const summary = day.summary || {};
-  const timerTime = Number.isFinite(summary.timer) && summary.timer > 0 ? summary.timer : totalTime;
+  const movingSec = Number.isFinite(day.moving) && day.moving > 0 ? day.moving / 1000 : 0;
+  const timerTime = Number.isFinite(summary.timer) && summary.timer > 0
+    ? summary.timer
+    : (movingSec > 0 ? movingSec : totalTime);
   const elapsedTime = Number.isFinite(summary.elapsed) && summary.elapsed > 0
     ? summary.elapsed : totalTime;
   const avgSpeed = timerTime > 0 ? totalDist / timerTime : 0;
-  let maxSpeed = Number.isFinite(summary.maxSpeed) && summary.maxSpeed > 0 ? summary.maxSpeed : 0;
+  // 极速：文件写了的就直接用。逐点差分只作兜底——它会把 GPS 抖动放大成尖峰，
+  // 反过头盖掉设备记录的极速（3 秒一步走 38 米就成 45 km/h 了）。
+  let derivedMax = 0;
   for (let i = 1; i < n; i += 1) {
     const dt = (times[i] - times[i - 1]) / 1000;
     if (dt <= 0) continue;
     const v = ((day.dist[i] - day.dist[i - 1]) / dt);
-    if (v > maxSpeed && v < 65) maxSpeed = v;
+    if (v > derivedMax && v < 65) derivedMax = v;
   }
+  const maxSpeed = Number.isFinite(summary.maxSpeed) && summary.maxSpeed > 0
+    ? summary.maxSpeed
+    : derivedMax;
   const startMs = times[0];
   const endMs = times[n - 1];
 

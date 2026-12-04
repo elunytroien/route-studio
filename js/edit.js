@@ -3,7 +3,7 @@
  * 统一走「按下标挑点」的实现，这样 FIT 带来的心率、踏频、功率、温度等额外序列
  * 会自动跟着裁剪、反转、拆分、合并同步，不需要在每个算子里面单独处理。
  */
-import { makeDay } from './gpx.js';
+import { makeDay, applyFileAuthorities } from './gpx.js';
 
 export const SERIES_KEYS = ['lon', 'lat', 'ele', 'time'];
 export const EXTRA_KEYS = ['hr', 'cadence', 'power', 'temp', 'speed'];
@@ -140,7 +140,51 @@ export function mergeDays(a, b) {
     if (sb && sb.length === nb) out.set(sb, na);
     extras[key] = out;
   }
-  return build(a, { series, extras }, { edited: true });
+  return rejoin(build(a, { series, extras }, { edited: true }), a, b);
+}
+
+/**
+ * 把两段各自的「累计距离」和「汇总」接起来。
+ *
+ * makeDay 只认经纬度，会把距离按弦长重算一遍：既比设备记录短（4 秒采样每公里
+ * 少十几米），又会在接缝处凭空补一段直线——两段相隔十几公里时这段「直线」还会
+ * 被当成骑行。这里直接拼接两段各自的累计距离，第二段整体平移第一段的总里程，
+ * 接缝处增量为 0，既不重复计程，也不会被算进运动时间。
+ *
+ * 汇总同理：运动时间相加、总时长取合并后的首末跨度、极速取两者较大。统一走
+ * applyFileAuthorities，保证 summary / moving / duration 三处口径一致；否则
+ * 面板显示 17 km/h，导出的 FIT 里却写着 6 km/h。
+ */
+function rejoin(merged, a, b) {
+  const na = a.lon.length;
+  const nb = b.lon.length;
+  const dist = new Float64Array(na + nb);
+  const base = a.dist[na - 1];
+  const b0 = b.dist[0];
+  for (let i = 0; i < na; i += 1) dist[i] = a.dist[i];
+  for (let i = 0; i < nb; i += 1) dist[na + i] = base + (b.dist[i] - b0);
+
+  const sa = a.summary || {};
+  const sb = b.summary || {};
+  // 只有两段都有该字段才相加，缺一段就交给 recompute 的估算，免得把半边当全部
+  const sum = (x, y) => (Number.isFinite(x) && Number.isFinite(y) ? x + y : null);
+  const maxSpeed = Math.max(
+    Number.isFinite(sa.maxSpeed) ? sa.maxSpeed : 0,
+    Number.isFinite(sb.maxSpeed) ? sb.maxSpeed : 0,
+  );
+
+  applyFileAuthorities(merged, {
+    dist,
+    distance: dist[na + nb - 1],
+    timer: sum(sa.timer, sb.timer),
+    elapsed: Number.isFinite(merged.duration) ? merged.duration / 1000 : null,
+    ascent: sum(a.ascent, b.ascent),
+    descent: sum(a.descent, b.descent),
+    maxSpeed: maxSpeed > 0 ? maxSpeed : null,
+  });
+  // 两段都来自文件才算 file；只要有一段是几何估算，就老实标 estimate
+  merged.distSource = a.distSource === 'file' && b.distSource === 'file' ? 'file' : 'estimate';
+  return merged;
 }
 
 export function translateDay(day, dLon, dLat) {
